@@ -1,3 +1,3 @@
 *.h linguist-language=C++
-include/tinyxml2.h linguist-vendored
 lib/** linguist-vendored
+include/tinyxml2.h linguist-vendored
