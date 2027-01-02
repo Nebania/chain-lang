@@ -1,0 +1,10 @@
+mcp_initServer("Chain Test", "0.0.1")
+
+func greet(name) {
+    print("Hello, " + name)
+    return "Hello, " + name
+}
+
+mcp_addTool("greet", "Greets a person", greet)
+
+mcp_start()

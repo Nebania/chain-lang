@@ -49,5 +49,6 @@ public:
     void run(const std::string& source, bool debug);
     void runStatement(Stmt* stmt);
     Obj evaluateExpr(Expr* expr);
+    Obj invokeFunction(LinkFunction* function, const std::vector<Obj>& args);
     void execute(std::unique_ptr<Program> program); 
 };

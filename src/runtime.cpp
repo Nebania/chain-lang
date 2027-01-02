@@ -39,12 +39,54 @@
 #include "link_wrapper.h"
 #include "link_xml.h"
 #include "link_audio.h"
+#include "cmcp.h"
 
 #ifndef CHAIN_DISABLE_WEBVIEW
 #include "link_webview.h"
 #endif
 
 static std::mutex userSyncMutex; 
+
+Obj Runtime::invokeFunction(LinkFunction* function,const std::vector<Obj>& args) {
+    if (!function || !function->declaration)
+        throw std::runtime_error("Invalid ChainLang function");
+
+    FuncDecl* fn = function->declaration;
+
+    if (args.size() != fn->params.size()) {
+        throw std::runtime_error(
+            "Function '" + fn->name + "' expected " +
+            std::to_string(fn->params.size()) +
+            " arguments, received " +
+            std::to_string(args.size())
+        );
+    }
+
+    Environment* previousEnv = currentEnv;
+
+    currentEnv = gc.allocate<Environment>(function->closure);
+
+    try {
+        for (size_t i = 0; i < fn->params.size(); ++i) {
+            currentEnv->define(fn->params[i], args[i]);
+        }
+
+        for (auto& statement : fn->body) {
+            runStatement(statement.get());
+        }
+    }
+    catch (const ReturnException& result) {
+        currentEnv = previousEnv;
+        return result.value;
+    }
+    catch (...) {
+        currentEnv = previousEnv;
+        throw;
+    }
+
+    currentEnv = previousEnv;
+    return Obj();
+}
 
 bool isEqualObj(const Obj& a, const Obj& b) {
     if (a.as.index() != b.as.index()) return false;
@@ -1188,6 +1230,60 @@ void Runtime::initNativeFunctions() {
         return Obj(false);
     };
 #endif
+    // ==========================================
+    // 14. CMCP
+    // ==========================================
+    nativeRegistry["mcp_initServer"] = [this](const std::vector<Obj>& args) -> Obj {
+        std::string id = objToString(args[0]);
+        std::string version = objToString(args[1]);
+        CMCP::InitServer(id,version);
+        return Obj(true);
+    };
+    nativeRegistry["mcp_addTool"] = [this](const std::vector<Obj>& args) -> Obj {
+        if (args.size() < 3)
+            return Obj(false);
+
+        if (!std::holds_alternative<std::string>(args[0].as) ||
+            !std::holds_alternative<std::string>(args[1].as) ||
+            !std::holds_alternative<LinkFunction*>(args[2].as)) {
+            return Obj(false);
+        }
+
+        LinkFunction* callback = std::get<LinkFunction*>(args[2].as);
+
+        if (!callback)
+            return Obj(false);
+
+        CMCPTool tool;
+        tool.name = std::get<std::string>(args[0].as);
+        tool.description = std::get<std::string>(args[1].as);
+        tool.callback = callback;
+        CMCP::SetRuntime(this);
+        CMCP::addTool(tool);
+
+        return Obj(true);
+    };
+    nativeRegistry["mcp_start"] = [this](const std::vector<Obj>& args) -> Obj {
+        int port = 20009;
+
+        if (!args.empty()) {
+            if (!std::holds_alternative<double>(args[0].as))
+                return Obj(false);
+
+            double value = std::get<double>(args[0].as);
+
+            if (value < 1 || value > 65535 ||
+                value != static_cast<int>(value)) {
+                return Obj(false);
+            }
+
+            port = static_cast<int>(value);
+        }
+
+        CMCP::start(port);
+
+        return Obj(true);
+    };
 }
 
 bool Runtime::isTruthy(const Obj& o) {

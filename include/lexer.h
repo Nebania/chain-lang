@@ -22,7 +22,7 @@ private:
 
     void skipWhitespace();
     void skipComment();
-    Token makeToken(TokenType type, const std::string& value = "");
+    Token makeToken(ChainTokenType type, const std::string& value = "");
 
     Token identifier();
     Token stringLiteral();
