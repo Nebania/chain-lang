@@ -1,3 +1,4 @@
+
 name: Release
 
 on:
@@ -19,15 +20,7 @@ on:
           - "Pre Release"
         default: "Full Release"
 
-env:
-  RAYLIB_VERSION: "5.5"
-
 jobs:
-
-  # ---------------------------------------------------------------------
-  # Resolve the version once, from the pushed tag or the manual input,
-  # so every platform build stamps the exact same string.
-  # ---------------------------------------------------------------------
   prepare:
     name: Resolve version
     runs-on: ubuntu-latest
@@ -38,63 +31,63 @@ jobs:
     steps:
       - name: Determine version
         id: get_version
+        shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ]; then
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && -n "${{ inputs.version }}" ]]; then
             VERSION="${{ inputs.version }}"
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
             VERSION="0.0.0-dev"
           fi
-          echo "Resolved version: $VERSION"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-          # Decide Full Release vs Pre Release.
-          # - Manual runs: honor the release_type input.
-          # - Tag pushes: treat SemVer pre-release tags (e.g. v0.6.0-rc1,
-          #   v0.6.0-beta.2) as a Pre Release automatically.
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            if [ "${{ inputs.release_type }}" = "Pre Release" ]; then
+          echo "Resolved version: ${VERSION}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            if [[ "${{ inputs.release_type }}" == "Pre Release" ]]; then
               PRERELEASE=true
             else
               PRERELEASE=false
             fi
-          elif [[ "$VERSION" == *-* ]]; then
+          elif [[ "${VERSION}" == *-* ]]; then
             PRERELEASE=true
           else
             PRERELEASE=false
           fi
-          echo "Prerelease: $PRERELEASE"
-          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
 
-          if [ "$PRERELEASE" = "true" ]; then
+          echo "Prerelease: ${PRERELEASE}"
+          echo "prerelease=${PRERELEASE}" >> "${GITHUB_OUTPUT}"
+
+          if [[ "${PRERELEASE}" == "true" ]]; then
             RELEASE_LABEL="Pre Release"
           else
             RELEASE_LABEL="Full Release"
           fi
-          echo "Release label: $RELEASE_LABEL"
-          echo "release_label=$RELEASE_LABEL" >> "$GITHUB_OUTPUT"
 
-  # ---------------------------------------------------------------------
-  # Linux x86_64
-  # ---------------------------------------------------------------------
+          echo "Release label: ${RELEASE_LABEL}"
+          echo "release_label=${RELEASE_LABEL}" >> "${GITHUB_OUTPUT}"
+
   build-x86_64:
     name: Linux x86_64
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: prepare
-
     steps:
       - uses: actions/checkout@v4
 
-      - name: Stamp version (${{ needs.prepare.outputs.version }})
-        run: bash scripts/stamp-version.sh "${{ needs.prepare.outputs.version }}" "${{ needs.prepare.outputs.release_label }}"
+      - name: Stamp version
+        run: |
+          bash scripts/stamp-version.sh \
+            "${{ needs.prepare.outputs.version }}" \
+            "${{ needs.prepare.outputs.release_label }}"
 
-      - name: Install build + X11/GL/WebView dev deps
+      - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             build-essential \
             cmake \
+            git \
             pkg-config \
             libgl1-mesa-dev \
             libx11-dev \
@@ -106,38 +99,27 @@ jobs:
             libgtk-3-dev \
             libwebkit2gtk-4.1-dev
 
-      - name: Build raylib from source
+      - name: Configure
         run: |
-          git clone --depth 1 --branch ${{ env.RAYLIB_VERSION }} \
-            https://github.com/raysan5/raylib.git
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCHAIN_DISABLE_WEBVIEW=OFF
 
-          cmake \
-            -S raylib \
-            -B raylib/build \
-            -DPLATFORM=Desktop \
-            -DBUILD_EXAMPLES=OFF \
-            -DCMAKE_BUILD_TYPE=Release
-
-          cmake --build raylib/build -j"$(nproc)"
-          sudo cmake --install raylib/build
-          sudo ldconfig
-
-      - name: Build chainlang
-        run: make release
-
-      - name: Verify stamped version
+      - name: Build
         run: |
+          cmake --build build --parallel "$(nproc)"
+          cp build/chainlang ./chainlang
+
+      - name: Verify binary
+        run: |
+          file chainlang
           ./chainlang --version | tee /tmp/version-output.txt
-          grep -q "${{ needs.prepare.outputs.version }}" /tmp/version-output.txt || {
-            echo "error: built binary does not report the expected version (${{ needs.prepare.outputs.version }})" >&2
-            exit 1
-          }
+          grep -Fq "${{ needs.prepare.outputs.version }}" /tmp/version-output.txt
 
       - name: Package
         run: |
           mkdir -p dist
-          tar -czf \
-            dist/chainlang-linux-x86_64.tar.gz \
+          tar -czf dist/chainlang-linux-x86_64.tar.gz \
             chainlang README.md LICENSE
 
       - uses: actions/upload-artifact@v4
@@ -145,27 +127,26 @@ jobs:
           name: chainlang-linux-x86_64
           path: dist/chainlang-linux-x86_64.tar.gz
 
-
-  # ---------------------------------------------------------------------
-  # Linux aarch64
-  # ---------------------------------------------------------------------
   build-aarch64:
     name: Linux aarch64
     runs-on: ubuntu-24.04-arm
     needs: prepare
-
     steps:
       - uses: actions/checkout@v4
 
-      - name: Stamp version (${{ needs.prepare.outputs.version }})
-        run: bash scripts/stamp-version.sh "${{ needs.prepare.outputs.version }}" "${{ needs.prepare.outputs.release_label }}"
+      - name: Stamp version
+        run: |
+          bash scripts/stamp-version.sh \
+            "${{ needs.prepare.outputs.version }}" \
+            "${{ needs.prepare.outputs.release_label }}"
 
-      - name: Install build + X11/GL/WebView dev deps
+      - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             build-essential \
             cmake \
+            git \
             pkg-config \
             libgl1-mesa-dev \
             libx11-dev \
@@ -177,38 +158,27 @@ jobs:
             libgtk-3-dev \
             libwebkit2gtk-4.1-dev
 
-      - name: Build raylib from source
+      - name: Configure
         run: |
-          git clone --depth 1 --branch ${{ env.RAYLIB_VERSION }} \
-            https://github.com/raysan5/raylib.git
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCHAIN_DISABLE_WEBVIEW=OFF
 
-          cmake \
-            -S raylib \
-            -B raylib/build \
-            -DPLATFORM=Desktop \
-            -DBUILD_EXAMPLES=OFF \
-            -DCMAKE_BUILD_TYPE=Release
-
-          cmake --build raylib/build -j"$(nproc)"
-          sudo cmake --install raylib/build
-          sudo ldconfig
-
-      - name: Build chainlang
-        run: make release
-
-      - name: Verify stamped version
+      - name: Build
         run: |
+          cmake --build build --parallel "$(nproc)"
+          cp build/chainlang ./chainlang
+
+      - name: Verify binary
+        run: |
+          file chainlang
           ./chainlang --version | tee /tmp/version-output.txt
-          grep -q "${{ needs.prepare.outputs.version }}" /tmp/version-output.txt || {
-            echo "error: built binary does not report the expected version (${{ needs.prepare.outputs.version }})" >&2
-            exit 1
-          }
+          grep -Fq "${{ needs.prepare.outputs.version }}" /tmp/version-output.txt
 
       - name: Package
         run: |
           mkdir -p dist
-          tar -czf \
-            dist/chainlang-linux-aarch64.tar.gz \
+          tar -czf dist/chainlang-linux-aarch64.tar.gz \
             chainlang README.md LICENSE
 
       - uses: actions/upload-artifact@v4
@@ -216,30 +186,28 @@ jobs:
           name: chainlang-linux-aarch64
           path: dist/chainlang-linux-aarch64.tar.gz
 
-
-  # ---------------------------------------------------------------------
-  # Linux i686
-  # ---------------------------------------------------------------------
   build-i686:
     name: Linux i686 (32-bit)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: prepare
-
     steps:
       - uses: actions/checkout@v4
 
-      - name: Stamp version (${{ needs.prepare.outputs.version }})
-        run: bash scripts/stamp-version.sh "${{ needs.prepare.outputs.version }}" "${{ needs.prepare.outputs.release_label }}"
+      - name: Stamp version
+        run: |
+          bash scripts/stamp-version.sh \
+            "${{ needs.prepare.outputs.version }}" \
+            "${{ needs.prepare.outputs.release_label }}"
 
-      - name: Enable i386 + install dependencies
+      - name: Enable i386 and install dependencies
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-
           sudo apt-get install -y \
             gcc-multilib \
             g++-multilib \
             cmake \
+            git \
             pkg-config \
             libgl1-mesa-dev:i386 \
             libx11-dev:i386 \
@@ -247,40 +215,33 @@ jobs:
             libxi-dev:i386 \
             libxcursor-dev:i386 \
             libxinerama-dev:i386 \
-            libxxf86vm-dev:i386 \
-            libgtk-3-dev:i386
-            
-      - name: Build raylib
-        run: |
-          git clone --depth 1 --branch ${{ env.RAYLIB_VERSION }} \
-            https://github.com/raysan5/raylib.git
+            libxxf86vm-dev:i386
 
-          cmake \
-            -S raylib \
-            -B raylib/build \
-            -DPLATFORM=Desktop \
-            -DBUILD_EXAMPLES=OFF \
+      - name: Configure 32-bit build
+        run: |
+          cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCHAIN_DISABLE_WEBVIEW=ON \
             -DCMAKE_C_FLAGS=-m32 \
             -DCMAKE_CXX_FLAGS=-m32 \
             -DCMAKE_EXE_LINKER_FLAGS=-m32 \
             -DCMAKE_SHARED_LINKER_FLAGS=-m32
 
-          cmake --build raylib/build -j"$(nproc)"
-          sudo cmake --install raylib/build
-          sudo ldconfig
-
-      - name: Build chainlang
+      - name: Build
         run: |
-          make release \
-            CXXFLAGS="-std=c++17 -Wall -Wextra -I./include -m32 -DCHAIN_DISABLE_WEBVIEW" \
-            LDFLAGS="-lraylib -lGL -lm -lpthread -ldl -lrt -lX11 -m32"
+          cmake --build build --parallel "$(nproc)"
+          cp build/chainlang ./chainlang
+
+      - name: Verify binary
+        run: |
+          file chainlang
+          ./chainlang --version | tee /tmp/version-output.txt
+          grep -Fq "${{ needs.prepare.outputs.version }}" /tmp/version-output.txt
 
       - name: Package
         run: |
           mkdir -p dist
-          tar -czf \
-            dist/chainlang-linux-i686.tar.gz \
+          tar -czf dist/chainlang-linux-i686.tar.gz \
             chainlang README.md LICENSE
 
       - uses: actions/upload-artifact@v4
@@ -288,21 +249,19 @@ jobs:
           name: chainlang-linux-i686
           path: dist/chainlang-linux-i686.tar.gz
 
-
-  # ---------------------------------------------------------------------
-  # Linux riscv64
-  # ---------------------------------------------------------------------
   build-riscv64:
     name: Linux riscv64 (experimental)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     continue-on-error: true
     needs: prepare
-
     steps:
       - uses: actions/checkout@v4
 
-      - name: Stamp version (${{ needs.prepare.outputs.version }})
-        run: bash scripts/stamp-version.sh "${{ needs.prepare.outputs.version }}" "${{ needs.prepare.outputs.release_label }}"
+      - name: Stamp version
+        run: |
+          bash scripts/stamp-version.sh \
+            "${{ needs.prepare.outputs.version }}" \
+            "${{ needs.prepare.outputs.release_label }}"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -314,57 +273,42 @@ jobs:
           docker run \
             --rm \
             --platform linux/riscv64 \
-            -v "${{ github.workspace }}:/work" \
+            -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
             riscv64/ubuntu:24.04 \
-            bash -c '
-              set -e
-
+            bash -ec '
               apt-get update
 
               apt-get install -y \
                 build-essential \
                 cmake \
-                pkg-config \
                 git \
-                tar \
+                pkg-config \
                 file \
+                tar \
                 libgl1-mesa-dev \
                 libx11-dev \
                 libxrandr-dev \
                 libxi-dev \
                 libxcursor-dev \
                 libxinerama-dev \
-                libxxf86vm-dev \
-                libgtk-3-dev \
-                libwebkit2gtk-4.1-dev
+                libxxf86vm-dev
 
-              git clone \
-                --depth 1 \
-                --branch 5.5 \
-                https://github.com/raysan5/raylib.git
+              cmake -S . -B build \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DCHAIN_DISABLE_WEBVIEW=ON
 
-              cmake \
-                -S raylib \
-                -B raylib/build \
-                -DPLATFORM=Desktop \
-                -DBUILD_EXAMPLES=OFF \
-                -DCMAKE_BUILD_TYPE=Release
+              cmake --build build --parallel 2
 
-              cmake --build raylib/build -j2
-              cmake --install raylib/build
-              ldconfig
-
-              make release
-
+              cp build/chainlang ./chainlang
               file chainlang
+              ./chainlang --version
             '
 
       - name: Package
         run: |
           mkdir -p dist
-          tar -czf \
-            dist/chainlang-linux-riscv64.tar.gz \
+          tar -czf dist/chainlang-linux-riscv64.tar.gz \
             chainlang README.md LICENSE
 
       - uses: actions/upload-artifact@v4
@@ -372,23 +316,20 @@ jobs:
           name: chainlang-linux-riscv64
           path: dist/chainlang-linux-riscv64.tar.gz
 
-
- # ---------------------------------------------------------------------
-  # Windows x86_64
-  # ---------------------------------------------------------------------
   build-windows-x86_64:
     name: Windows x86_64
     runs-on: windows-latest
     needs: prepare
-
     steps:
       - uses: actions/checkout@v4
 
-      - name: Stamp version (${{ needs.prepare.outputs.version }})
+      - name: Stamp version
         shell: bash
-        run: bash scripts/stamp-version.sh "${{ needs.prepare.outputs.version }}" "${{ needs.prepare.outputs.release_label }}"
+        run: |
+          bash scripts/stamp-version.sh \
+            "${{ needs.prepare.outputs.version }}" \
+            "${{ needs.prepare.outputs.release_label }}"
 
-      # MSYS2 provides MinGW64 GCC toolchain and make
       - name: Setup MSYS2
         uses: msys2/setup-msys2@v2
         with:
@@ -397,78 +338,43 @@ jobs:
           install: >-
             git
             tar
-            make
             file
             mingw-w64-x86_64-toolchain
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
 
-      # ---------------------------------------------------------------
-      # Build Chain-Lang directly with GCC on MSYS2
-      # ---------------------------------------------------------------
-      - name: Build Chain-Lang
+      - name: Configure
         shell: msys2 {0}
         run: |
-          echo "Building Chain-Lang Windows x86_64"
-          
-          # Clean previous build artifacts
-          rm -rf obj chainlang.exe
-          mkdir -p obj
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCHAIN_DISABLE_WEBVIEW=OFF
 
-          # Compile all source files
-          for file in src/*.cpp; do
-            obj="obj/$(basename "$file" .cpp).o"
-            echo "Compiling $file -> $obj"
-            g++ -std=c++17 -O2 -DNDEBUG -Wall -Wextra \
-                -I./include \
-                -I./include/raylib \
-                -I./include/webview \
-                -DWEBVIEW_EDGE=1 \
-                -DWEBVIEW_STATIC \
-                -c "$file" -o "$obj"
-          done
+      - name: Build
+        shell: msys2 {0}
+        run: |
+          cmake --build build --parallel
+          cp build/chainlang.exe ./chainlang.exe
 
-          # Link binary
-          echo "Linking chainlang.exe..."
-          g++ -std=c++17 -O2 obj/*.o \
-              -L./lib/win_x86_64 \
-              -lraylib -lopengl32 -lgdi32 -lwinmm -lws2_32 \
-              -lole32 -loleaut32 -ladvapi32 -lversion -luuid -lshlwapi -lwebview2loader \
-              -static-libgcc -static-libstdc++ \
-              -o chainlang.exe
-
-          echo "Build finished successfully!"
-
-      # ---------------------------------------------------------------
-      # Verify Windows executable
-      # ---------------------------------------------------------------
-      - name: Check Windows binary
+      - name: Verify binary
         shell: msys2 {0}
         run: |
           file chainlang.exe
           objdump -f chainlang.exe
 
-      # ---------------------------------------------------------------
-      # Verify stamped version
-      # ---------------------------------------------------------------
-      - name: Verify stamped version
-        shell: msys2 {0}
-        run: |
           ./chainlang.exe --version | tee /tmp/version-output.txt
-          grep -q "${{ needs.prepare.outputs.version }}" /tmp/version-output.txt || {
-            echo "error: built binary does not report the expected version (${{ needs.prepare.outputs.version }})" >&2
-            exit 1
-          }
+          grep -Fq "${{ needs.prepare.outputs.version }}" /tmp/version-output.txt
 
-      # ---------------------------------------------------------------
-      # Package (Include binary, runtime DLL, README, LICENSE)
-      # ---------------------------------------------------------------
       - name: Package
         shell: msys2 {0}
         run: |
           mkdir -p dist
-          cp lib/win_x86_64/WebView2Loader.dll ./ 2>/dev/null || true
 
-          tar -czf \
-            dist/chainlang-windows-x86_64.tar.gz \
+          if [ -f lib/win_x86_64/WebView2Loader.dll ]; then
+            cp lib/win_x86_64/WebView2Loader.dll .
+          fi
+
+          tar -czf dist/chainlang-windows-x86_64.tar.gz \
             chainlang.exe \
             WebView2Loader.dll \
             README.md \
@@ -479,20 +385,9 @@ jobs:
           name: chainlang-windows-x86_64
           path: dist/chainlang-windows-x86_64.tar.gz
 
-
-  # ---------------------------------------------------------------------
-  # Publish GitHub Release
-  # ---------------------------------------------------------------------
   release:
     name: Publish release
-
-    # IMPORTANT:
-    # This job ONLY runs for pushed tags (e.g. v0.6.0).
-    #
-    # workflow_dispatch on master will build the binaries,
-    # but will NOT publish a release.
     if: startsWith(github.ref, 'refs/tags/v')
-
     needs:
       - prepare
       - build-x86_64
@@ -500,14 +395,10 @@ jobs:
       - build-i686
       - build-riscv64
       - build-windows-x86_64
-
-    runs-on: ubuntu-latest
-
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
-
     steps:
-
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -516,11 +407,7 @@ jobs:
       - name: Collect release files
         run: |
           mkdir -p release-assets
-
-          find dist \
-            -type f \
-            -name "*.tar.gz" \
-            -exec cp {} release-assets/ \;
+          find dist -type f -name "*.tar.gz" -exec cp {} release-assets/ \;
 
           echo "Release files:"
           ls -lh release-assets
